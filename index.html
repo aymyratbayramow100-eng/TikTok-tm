@@ -1,0 +1,215 @@
+
+<!DOCTYPE html>
+<html lang="tk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TikTok.tm</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101010;color:white;font-family:Arial,sans-serif}
+header{height:60px;background:#191919;display:flex;align-items:center;justify-content:space-between;padding:0 16px;position:sticky;top:0;z-index:5}
+.logo{font-size:25px;font-weight:bold;color:#ff3155}
+main{max-width:520px;margin:auto;padding:15px}
+.panel{background:#202020;padding:17px;border-radius:14px;margin-bottom:18px}
+input,textarea{width:100%;padding:13px;margin:7px 0;background:#303030;border:1px solid #555;border-radius:9px;color:white;font-size:15px}
+button{border:0;padding:12px 17px;border-radius:9px;background:#fe3155;color:white;font-weight:bold;margin:5px 3px;cursor:pointer}
+button.secondary{background:#444}
+video{width:100%;max-height:580px;background:black;border-radius:12px}
+.post{background:#202020;border-radius:14px;padding:12px;margin:16px 0}
+.post p{overflow-wrap:anywhere}
+nav{position:fixed;bottom:0;left:0;right:0;background:#191919;display:flex;justify-content:space-around;padding:12px;z-index:5}
+nav button{background:transparent;font-size:14px;margin:0}
+small{color:#aaa}
+#message{color:#ffcf70}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo">TikTok.tm</div>
+ <span>Türkmen wideo platformasy</span>
+</header>
+<main>
+ <section class="panel" id="auth">
+  <h2>Hoş geldiň!</h2>
+  <input id="email" type="email" placeholder="E-mail">
+  <input id="password" type="password" placeholder="Parol">
+  <button onclick="signup()">Hasap aç</button>
+  <button class="secondary" onclick="login()">Giriş</button>
+  <p id="message"></p>
+ </section>
+
+ <section class="panel" id="account" hidden>
+  <h3 id="user"></h3>
+  <button class="secondary" onclick="logout()">Çykmak</button>
+ </section>
+
+ <section class="panel" id="upload" hidden>
+  <h3>+ Wideo ýükle</h3>
+  <input id="videoFile" type="file" accept="video/mp4,video/webm,video/quicktime">
+  <textarea id="caption" placeholder="Wideo barada ýaz..."></textarea>
+  <button onclick="uploadVideo()">Ýükle</button>
+  <p id="uploadMessage"></p>
+ </section>
+
+ <h2>🎬 Wideo lentasy</h2>
+ <div id="feed">Wideolar ýüklenýär...</div>
+</main>
+<nav>
+ <button onclick="loadVideos()">🏠 Baş sahypa</button>
+ <button onclick="document.getElementById('upload').scrollIntoView()">➕ Ýükle</button>
+ <button onclick="document.getElementById('account').scrollIntoView()">👤 Profil</button>
+</nav>
+
+<script>
+const SUPABASE_URL = "https://lkwzhbadtfhzmxwbukaa.supabase.co";
+const SUPABASE_KEY = "sb_publishable_aNydPLzJHe4EK1dZLZl0PA_aTWZObdK";
+
+const db = supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let currentUser = null;
+
+function message(text){
+ document.getElementById("message").textContent=text;
+}
+
+async function signup(){
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+ if(!email || password.length<6){message("E-mail we azyndan 6 belgili parol giriz!");return;}
+ const {error}=await db.auth.signUp({email,password});
+ message(error ? error.message : "Hasap döredildi! E-mail tassyklamasy gerek bolup biler.");
+}
+
+async function login(){
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ if(error){message(error.message);return;}
+ currentUser=data.user;
+ await refresh();
+}
+
+async function logout(){
+ await db.auth.signOut();
+ currentUser=null;
+ await refresh();
+}
+
+async function refresh(){
+ const {data}=await db.auth.getUser();
+ currentUser=data.user;
+ document.getElementById("auth").hidden=!!currentUser;
+ document.getElementById("account").hidden=!currentUser;
+ document.getElementById("upload").hidden=!currentUser;
+ document.getElementById("user").textContent=currentUser ? currentUser.email : "";
+ loadVideos();
+}
+
+async function uploadVideo(){
+ if(!currentUser)return;
+ const file=document.getElementById("videoFile").files[0];
+ const caption=document.getElementById("caption").value;
+ const status=document.getElementById("uploadMessage");
+ if(!file){status.textContent="Ilki wideo saýla!";return;}
+ if(file.size>50*1024*1024){status.textContent="Wideo 50 MB-dan uly bolmaly däl.";return;}
+ status.textContent="Wideo ýüklenýär...";
+ const path=currentUser.id+"/"+Date.now()+"_"+file.name.replace(/[^a-zA-Z0-9._-]/g,"_");
+ const {error:uploadError}=await db.storage.from("videos").upload(path,file);
+ if(uploadError){status.textContent=uploadError.message;return;}
+ const {data:urlData}=db.storage.from("videos").getPublicUrl(path);
+ const {error}=await db.from("videos").insert({
+  user_id:currentUser.id,
+  video_url:urlData.publicUrl,
+  storage_path:path,
+  caption:caption,
+  is_public:true
+ });
+ if(error){status.textContent=error.message;return;}
+ status.textContent="Wideo üstünlikli ýüklenildi!";
+ document.getElementById("videoFile").value="";
+ document.getElementById("caption").value="";
+ loadVideos();
+}
+
+async function toggleLike(videoId,liked){
+ if(!currentUser){alert("Like goýmak üçin ulgama gir!");return;}
+ if(liked){
+  await db.from("likes").delete().eq("video_id",videoId).eq("user_id",currentUser.id);
+ }else{
+  await db.from("likes").insert({video_id:videoId,user_id:currentUser.id});
+ }
+ loadVideos();
+}
+
+async function addComment(videoId){
+ if(!currentUser){alert("Teswir ýazmak üçin ulgama gir!");return;}
+ const field=document.getElementById("comment-"+videoId);
+ const body=field.value.trim();
+ if(!body)return;
+ const {error}=await db.from("comments").insert({
+  video_id:videoId,user_id:currentUser.id,body
+ });
+ if(error){alert(error.message);return;}
+ field.value="";
+ loadVideos();
+}
+
+async function loadVideos(){
+ const feed=document.getElementById("feed");
+ const {data:videos,error}=await db.from("videos")
+  .select("id,user_id,video_url,caption,created_at")
+  .eq("is_public",true)
+  .order("created_at",{ascending:false})
+  .limit(30);
+
+ if(error){feed.textContent="Wideo ýüklemekde ýalňyşlyk: "+error.message;return;}
+ if(!videos || videos.length===0){feed.textContent="Heniz wideo ýok. Ilkinji wideony sen ýükle!";return;}
+
+ feed.innerHTML="";
+ for(const v of videos){
+  const [{count:likes}, {data:myLike}, {data:comments}] = await Promise.all([
+   db.from("likes").select("*",{count:"exact",head:true}).eq("video_id",v.id),
+   currentUser ? db.from("likes").select("user_id").eq("video_id",v.id).eq("user_id",currentUser.id) : Promise.resolve({data:[]}),
+   db.from("comments").select("body,created_at").eq("video_id",v.id).order("created_at",{ascending:true}).limit(5)
+  ]);
+  const liked=myLike && myLike.length>0;
+  const post=document.createElement("article");
+  post.className="post";
+  const video=document.createElement("video");
+  video.src=v.video_url;
+  video.controls=true;
+  video.playsInline=true;
+  video.preload="metadata";
+  const title=document.createElement("p");
+  title.textContent=v.caption || "TikTok.tm wideosy";
+  const info=document.createElement("small");
+  info.textContent="Ulanyjy: "+v.user_id.slice(0,8);
+  const like=document.createElement("button");
+  like.textContent=(liked?"❤️":"🤍")+" "+(likes||0);
+  like.onclick=()=>toggleLike(v.id,liked);
+  const commentInput=document.createElement("input");
+  commentInput.id="comment-"+v.id;
+  commentInput.placeholder="Teswir ýaz...";
+  const commentButton=document.createElement("button");
+  commentButton.textContent="Teswir iber";
+  commentButton.onclick=()=>addComment(v.id);
+  post.append(video,title,info,document.createElement("br"),like);
+  for(const c of (comments||[])){
+   const p=document.createElement("p");
+   p.textContent="💬 "+c.body;
+   post.append(p);
+  }
+  post.append(commentInput,commentButton);
+  feed.append(post);
+ }
+}
+
+db.auth.onAuthStateChange((_event,session)=>{
+ currentUser=session?.user||null;
+ refresh();
+});
+refresh();
+</script>
+</body>
+</html>
